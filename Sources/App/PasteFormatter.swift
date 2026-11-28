@@ -124,6 +124,15 @@ final class PasteFormatter: @unchecked Sendable {
     /// The key watcher's thread, before the ⌘V reaches the app.
     func commandV() { apply(via: "cmd-v") }
 
+    /// ⌘V from the key watcher, with the process the key goes to: that app is the one in front, whatever the
+    /// activation notice (which arrives on the main thread, sometimes after a quick switch's ⌘V) said last.
+    func commandV(into pid: pid_t) {
+        if pid > 0, pid != getpid(), let app = NSRunningApplication(processIdentifier: pid) {
+            setFront(bundle: app.bundleIdentifier, name: app.localizedName, pid: pid)
+        }
+        apply(via: "cmd-v")
+    }
+
     /// Puts the copy in the form for the app in front, if it is not already; `via` names a paste to log.
     private func apply(via: String?) {
         guard defaults.bool(forKey: Pref.formatOnCommandV) else { return }

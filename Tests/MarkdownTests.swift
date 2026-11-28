@@ -237,3 +237,70 @@ let chatPasteTests: [TestCase] = [
         expectEqual(address("not a url"), "not a url")
     },
 ]
+
+let pasteTargetTests: [TestCase] = [
+    test("should format for the app a ⌘V goes to even when the switch to it has not been heard of yet") {
+        let b = Board()
+        b.copy(copyOf(appsTable, plain: "App\tWhat it does\tDownload"), from: "com.microsoft.VSCode")
+        b.formatter.setFront(bundle: "com.microsoft.VSCode", name: "Code", pid: 0)
+        // Finder stands in for any running app that takes formatting: it gets clean HTML, where VS Code would get Markdown.
+        let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first!
+        b.formatter.commandV(into: finder.processIdentifier)
+        let html = b.string(PasteType.html) ?? ""
+        expect(html.hasPrefix("<table>") && !html.contains("style="), "the app the key went to, not the stale one: \(html.prefix(80))")
+    },
+    test("should keep the app it knew when the key's target is unknown or is Mneme itself") {
+        let b = Board()
+        b.copy(copyOf(appsTable, plain: "App\tWhat it does\tDownload"), from: "com.microsoft.VSCode")
+        b.formatter.setFront(bundle: "net.whatsapp.WhatsApp", name: "WhatsApp", pid: 0)
+        b.formatter.commandV(into: 0)
+        expect(b.string(PasteType.plain)?.hasPrefix("*Mneme*") == true, b.string(PasteType.plain) ?? "")
+        b.formatter.commandV(into: getpid())
+        expect(b.string(PasteType.plain)?.hasPrefix("*Mneme*") == true, "its own process is not where a paste goes")
+    },
+]
+
+private let pipeTable = """
+| App | What it does | Link |
+| --- | --- | --- |
+| Mneme | Clipboard history: paste anything you copied before | https://updates.riddlelab.dev/mneme |
+| Sema | Screenshots you can mark up and pin (needs macOS 15.2 or newer) | https://updates.riddlelab.dev/sema |
+"""
+
+let tableShapeTests: [TestCase] = [
+    test("should take a first row of short text as the headings of a table that marks none") {
+        let sheet = "<table><tr><td>Name</td><td>Qty</td><td>Price</td></tr><tr><td>Pen</td><td>3</td><td>10</td></tr></table>"
+        expectEqual(plainText(fromHTML: sheet, bullets: .chat), "Pen\nQty: 3\nPrice: 10")
+    },
+    test("should not take a first row of numbers, long text, repeats or a lone row as headings") {
+        expectEqual(plainText(fromHTML: "<table><tr><td>2024</td><td>2025</td></tr><tr><td>a</td><td>b</td></tr></table>", bullets: .chat), "2024\n2025\n\na\nb")
+        expectEqual(plainText(fromHTML: "<table><tr><td>x</td><td>x</td></tr><tr><td>a</td><td>b</td></tr></table>", bullets: .chat), "x\nx\n\na\nb")
+        expectEqual(plainText(fromHTML: "<table><tr><td>Pen</td><td>Ink</td></tr></table>", bullets: .chat), "Pen\nInk")
+        let long = String(repeating: "word ", count: 8)
+        expectEqual(plainText(fromHTML: "<table><tr><td>\(long)</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>", bullets: .chat),
+                    "\(long.trimmingCharacters(in: .whitespaces))\nb\n\nc\nd")
+    },
+    test("should label every column under a heading that spans several, and keep values in their columns") {
+        let html = "<table><tr><th>City</th><th colspan=\"2\">Temp</th><th>Rain</th></tr><tr><td colspan=\"2\">Pune 21</td><td>30</td><td>yes</td></tr></table>"
+        expectEqual(plainText(fromHTML: html, bullets: .chat), "Pune 21\nTemp: 30\nRain: yes")
+    },
+    test("should read a Markdown table typed with pipes, escaped pipes included") {
+        expect(looksLikeMarkdown(pipeTable))
+        expectEqual(pipeCells("| a \\| b | c |"), ["a | b", "c"])
+        expect(isPipeSeparator("|:---|---:|") && !isPipeSeparator("| a | b |"))
+        let html = markdownToHTML(pipeTable)
+        expect(html.hasPrefix("<table><thead><tr><th>App</th><th>What it does</th><th>Link</th></tr></thead><tbody><tr><td>Mneme</td>"), html)
+        expect(!looksLikeMarkdown("a | b\nc | d"), "pipes without the --- line are not a table")
+    },
+    test("should paste a typed Markdown table into WhatsApp as blocks, into mail as a table, and into an editor as typed") {
+        let b = Board()
+        b.copy([Representation(type: PasteType.plain, data: Data(pipeTable.utf8))], from: "com.microsoft.VSCode")
+        b.press(into: "net.whatsapp.WhatsApp")
+        expect(b.string(PasteType.plain)?.hasPrefix("*Mneme*\nWhat it does: Clipboard history: paste anything you copied before\nLink: https://updates.riddlelab.dev/mneme\n\n*Sema*") == true,
+               b.string(PasteType.plain) ?? "")
+        b.press(into: "com.apple.mail")
+        expect(b.string(PasteType.html)?.contains("<table><thead>") == true, b.string(PasteType.html) ?? "")
+        b.press(into: "dev.zed.Zed")
+        expectEqual(b.string(PasteType.plain), pipeTable)
+    },
+]

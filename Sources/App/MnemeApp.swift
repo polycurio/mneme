@@ -197,9 +197,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             formatter?.adoptStackItem(reps, changeCount: count)
         }
         stackRelay.setActive(false)
-        stackTap = StackTap(onCommandV: { [stackRelay, formatter] in
+        stackTap = StackTap(onCommandV: { [stackRelay, formatter] pid in
             stackRelay?.commandV()
-            formatter?.commandV()
+            formatter?.commandV(into: pid)
         }, onPasted: { [unowned self] in stackPasted() })
         updatePasteTap()
         stackPanel = StackPanelController(theme: theme)

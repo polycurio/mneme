@@ -289,7 +289,8 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
     var linkStarts: [Int] = []
     // Chats: a table is gathered row by row and written as one block per row when it ends.
     var tableRowsSeen: [(cells: [String], header: Bool)] = []
-    var rowCells: [String] = []
+    var rowCells: [(text: String, span: Int)] = []
+    var cellSpan = 1
     var rowIsHeader = true
     var inHead = false
     var cellStash = ""
@@ -322,7 +323,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
     /// A chat's table: one block per row, its first cell as the title (bold in WhatsApp), then each other cell on its
     /// own line after its column's heading. A blank line between rows.
     func writeRows(_ rows: [(cells: [String], header: Bool)]) {
-        let head = rows.first.flatMap { $0.header ? $0.cells : nil }
+        let head = rows.first.flatMap { $0.header || looksLikeHeadings($0.cells, rows: rows.count) ? $0.cells : nil }
         let body = head == nil ? rows : Array(rows.dropFirst())
         if body.isEmpty, let head { lines.append(head.filter { !$0.isEmpty }.joined(separator: " · ")); return }
         for (k, row) in body.enumerated() {
@@ -435,6 +436,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                 cellStash = line
                 line = ""
                 if name == "td", !inHead { rowIsHeader = false }
+                cellSpan = max(1, min(Int(attrs["colspan"] ?? "") ?? 1, 20))
                 cellInRow += 1
                 inCell = true
                 pendingSpace = false
@@ -505,13 +507,15 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
             case "thead":
                 inHead = false
             case "td" where chat, "th" where chat:
-                rowCells.append(line.trimmingCharacters(in: .whitespaces))
+                rowCells.append((line.trimmingCharacters(in: .whitespaces), cellSpan))
                 line = cellStash
                 pendingOpen = ""
                 pendingSpace = false
                 inCell = false
             case "tr" where chat:
-                if !rowCells.isEmpty { tableRowsSeen.append((rowCells, rowIsHeader)) }
+                // A cell over several columns: a heading labels each of them, a value fills the first.
+                let cells = rowCells.flatMap { c in [c.text] + Array(repeating: rowIsHeader ? c.text : "", count: c.span - 1) }
+                if !cells.isEmpty { tableRowsSeen.append((cells, rowIsHeader)) }
                 rowCells = []
                 inCell = false
             case "td", "th":
@@ -566,10 +570,14 @@ public func looksLikeMarkdown(_ text: String) -> Bool {
     var markers = 0
     var yamlItems = 0
     var fence = false
+    var table = false
+    var previous: String?
     for l in lines {
         let s = String(l)
         let r = NSRange(s.startIndex..., in: s)
         if s.trimmingCharacters(in: .whitespaces).hasPrefix("```") { fence = true }
+        if isPipeSeparator(s), let p = previous, (pipeCells(p)?.count ?? 0) >= 2 { table = true }
+        previous = s
         if let m = listMarker.firstMatch(in: s, range: r) {
             markers += 1
             if let body = Range(m.range(at: 3), in: s), s[body].range(of: #"^[\w.-]+:(\s|$)"#, options: .regularExpression) != nil { yamlItems += 1 }
@@ -578,10 +586,42 @@ public func looksLikeMarkdown(_ text: String) -> Bool {
         }
     }
     // "- name: web" lines are YAML (or similar config), not a list to format.
-    if yamlItems * 2 > markers { return fence }
+    if yamlItems * 2 > markers { return fence || table }
     let inline = text.contains("**") || text.range(of: #"`[^`\n]+`"#, options: .regularExpression) != nil
         || text.range(of: #"\[[^\]\n]+\]\(https?://[^)\s]+\)"#, options: .regularExpression) != nil
-    return fence || markers >= 2 || (markers == 1 && inline)
+    return fence || table || markers >= 2 || (markers == 1 && inline)
+}
+
+/// A table's first row is taken as its headings when the table has none marked: every cell is short text, not a
+/// number, the cells differ, and more rows follow (a spreadsheet's or a plain web page's copy).
+func looksLikeHeadings(_ cells: [String], rows: Int) -> Bool {
+    guard rows >= 2, cells.count >= 2, Set(cells).count == cells.count else { return false }
+    return cells.allSatisfy { c in
+        let t = c.trimmingCharacters(in: CharacterSet(charactersIn: "*_~` "))
+        return !t.isEmpty && t.count <= 30 && t.range(of: #"^[\d\s.,:;%$€£₹+\-/()]+$"#, options: .regularExpression) == nil
+    }
+}
+
+/// The cells of a Markdown table line ("| a | b |" or "a | b"), or nil when the line is not one.
+func pipeCells(_ line: String) -> [String]? {
+    let t = line.trimmingCharacters(in: .whitespaces)
+    guard t.contains("|") else { return nil }
+    var cells: [String] = [], cell = "", escaped = false
+    for ch in t {
+        if escaped { cell.append(ch); escaped = false; continue }
+        if ch == "\\" { escaped = true; continue }
+        if ch == "|" { cells.append(cell); cell = "" } else { cell.append(ch) }
+    }
+    cells.append(cell)
+    if t.hasPrefix("|") { cells.removeFirst() }
+    if t.hasSuffix("|"), !t.hasSuffix("\\|") { cells.removeLast() }
+    return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+}
+
+/// "| --- | :---: |": the line under a Markdown table's headings.
+func isPipeSeparator(_ line: String) -> Bool {
+    guard let cells = pipeCells(line), !cells.isEmpty else { return false }
+    return cells.allSatisfy { $0.range(of: #"^:?-{3,}:?$"#, options: .regularExpression) != nil }
 }
 
 /// Markdown to HTML for pasting into rich editors: headings, nested and numbered lists, fenced code, quotes,
@@ -605,8 +645,22 @@ public func markdownToHTML(_ text: String) -> String {
         }
     }
 
-    for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
-        let l = String(raw)
+    let all = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    var skip = 0
+    for (i, l) in all.enumerated() {
+        if skip > 0 { skip -= 1; continue }
+        if !inCode, let head = pipeCells(l), head.count >= 2, i + 1 < all.count, isPipeSeparator(all[i + 1]) {
+            flushParagraph(); closeLists(to: -1)
+            out += "<table><thead><tr>" + head.map { "<th>\(inlineMarkdown($0))</th>" }.joined() + "</tr></thead><tbody>"
+            skip = 1
+            var j = i + 2
+            while j < all.count, let cells = pipeCells(all[j]), !all[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                out += "<tr>" + cells.map { "<td>\(inlineMarkdown($0))</td>" }.joined() + "</tr>"
+                j += 1; skip += 1
+            }
+            out += "</tbody></table>"
+            continue
+        }
         if l.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
             if inCode {
                 out += "<pre><code>" + escapeHTML(code.joined(separator: "\n")) + "</code></pre>"

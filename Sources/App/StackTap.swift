@@ -2,17 +2,19 @@ import AppKit
 
 /// Sees ⌘V pressed in any app while the paste stack is on. The tap runs on its own thread with its own run loop, so
 /// a busy main thread never holds up anyone's typing; `onCommandV` runs on that thread before the key reaches the
-/// app (it must be quick and thread-safe), `onPasted` on the main thread after. Needs Accessibility (an active tap
+/// app (it must be quick and thread-safe) with the process the key goes to (0 when macOS does not say), `onPasted`
+/// on the main thread after. The tap sits where macOS has already chosen that process, so a ⌘V pressed right after
+/// switching apps is known to go to the new app even before Mneme hears of the switch. Needs Accessibility (an active tap
 /// that passes every event through unchanged). ⌘V presses Mneme posts itself are ignored.
 final class StackTap: @unchecked Sendable {
-    private let onCommandV: () -> Void
+    private let onCommandV: (pid_t) -> Void
     private let onPasted: @MainActor () -> Void
     private let lock = NSLock()
     private var tap: CFMachPort?
     private var loop: CFRunLoop?
     private var thread: Thread?
 
-    init(onCommandV: @escaping () -> Void, onPasted: @escaping @MainActor () -> Void) {
+    init(onCommandV: @escaping (pid_t) -> Void, onPasted: @escaping @MainActor () -> Void) {
         self.onCommandV = onCommandV
         self.onPasted = onPasted
     }
@@ -28,7 +30,7 @@ final class StackTap: @unchecked Sendable {
         let t = Thread { [self] in
             let me = Unmanaged.passUnretained(self).toOpaque()
             let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
-            guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                                eventsOfInterest: mask, callback: { _, type, event, info in
                 guard let info else { return Unmanaged.passUnretained(event) }
                 let me = Unmanaged<StackTap>.fromOpaque(info).takeUnretainedValue()
@@ -40,7 +42,7 @@ final class StackTap: @unchecked Sendable {
                 if type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 9, flags == .maskCommand,
                    event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
                    event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
-                    me.onCommandV()
+                    me.onCommandV(pid_t(truncatingIfNeeded: event.getIntegerValueField(.eventTargetUnixProcessID)))
                     DispatchQueue.main.async { MainActor.assumeIsolated { me.onPasted() } }
                 }
                 return Unmanaged.passUnretained(event)
