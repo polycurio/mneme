@@ -258,7 +258,8 @@ struct PastingTab: View {
         ("Gmail, Mail, Docs, Notion, Slack and other apps", "Bullets, bold, links, code and tables kept; colours, backgrounds and fonts dropped"),
         ("Code editors", "Markdown: bold, numbered lists and tables kept; code exactly as copied"),
         ("Terminals, and the terminal in VS Code or Cursor", "Text only: no Markdown, bullets or indents; code keeps its own layout"),
-        ("WhatsApp, Telegram, Messages", "Plain text, lists as • bullets"),
+        ("WhatsApp", "WhatsApp's bold, italic and code; lists as • bullets; a table as one block per row"),
+        ("Telegram, Messages", "Plain text, lists as • bullets; a table as one block per row; links spelled out"),
         ("The app it was copied from", "Exactly as copied"),
     ]
 

@@ -237,6 +237,11 @@ public enum BulletStyle: Sendable {
     case markdown
     /// For a terminal: no bullets, numbers or indents, and a code block shifted left as a whole.
     case bare
+    /// For a chat that shows text as typed (Telegram, Messages): • bullets, a table as one block per row, a link's
+    /// address after its words.
+    case chat
+    /// WhatsApp: as a chat, with WhatsApp's own *bold*, _italic_, ~strike~, `code` and ``` blocks, headings in bold.
+    case whatsapp
 }
 
 /// Plain text that keeps what the HTML's structure said: bullets and indents for lists, numbers for numbered lists,
@@ -254,10 +259,14 @@ public func markdownText(fromHTML html: String) -> String? {
     return r.marked ? r.text : nil
 }
 
-private let inlineMarkers = ["strong": "**", "em": "*", "s": "~~", "code": "`"]
+private let markdownMarkers = ["strong": "**", "em": "*", "s": "~~", "code": "`"]
+private let whatsappMarkers = ["strong": "*", "em": "_", "s": "~", "code": "`"]
 
 private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String, marked: Bool) {
     let md = bullets == .markdown
+    let chat = bullets == .chat || bullets == .whatsapp
+    let markers = md ? markdownMarkers : bullets == .whatsapp ? whatsappMarkers : nil
+    let fences = md || bullets == .whatsapp
     var lines: [String] = []
     var line = ""
     var lists: [(ordered: Bool, next: Int, width: Int)] = []
@@ -276,6 +285,14 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
     var inCode = 0
     var prose = false
     var preFrom = 0
+    // Chats: a link's words start here, so its address can follow them unless they already are it.
+    var linkStarts: [Int] = []
+    // Chats: a table is gathered row by row and written as one block per row when it ends.
+    var tableRowsSeen: [(cells: [String], header: Bool)] = []
+    var rowCells: [String] = []
+    var rowIsHeader = true
+    var inHead = false
+    var cellStash = ""
 
     func endLine() {
         let trimmed = pre > 0 ? line : String(line.reversed().drop(while: { $0 == " " }).reversed())
@@ -291,7 +308,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
     }
     func bullet(depth: Int) -> String {
         switch bullets {
-        case .dots: return ["•", "◦", "▪"][min(depth, 2)]
+        case .dots, .chat, .whatsapp: return ["•", "◦", "▪"][min(depth, 2)]
         case .dashes, .markdown: return "-"
         case .bare: return ""
         }
@@ -301,6 +318,23 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
         pendingSpace = false
         line += pendingOpen + s
         pendingOpen = ""
+    }
+    /// A chat's table: one block per row, its first cell as the title (bold in WhatsApp), then each other cell on its
+    /// own line after its column's heading. A blank line between rows.
+    func writeRows(_ rows: [(cells: [String], header: Bool)]) {
+        let head = rows.first.flatMap { $0.header ? $0.cells : nil }
+        let body = head == nil ? rows : Array(rows.dropFirst())
+        if body.isEmpty, let head { lines.append(head.filter { !$0.isEmpty }.joined(separator: " · ")); return }
+        for (k, row) in body.enumerated() {
+            if k > 0 { lines.append("") }
+            if let title = row.cells.first, !title.isEmpty {
+                lines.append(bullets == .whatsapp && !title.hasPrefix("*") ? "*\(title)*" : title)
+            }
+            for i in row.cells.indices.dropFirst() where !row.cells[i].isEmpty {
+                let label = head.flatMap { i < $0.count ? $0[i] : nil } ?? ""
+                lines.append(label.isEmpty ? row.cells[i] : "\(label): \(row.cells[i])")
+            }
+        }
     }
     func close(_ marker: String) {
         if pendingOpen.hasSuffix(marker) { pendingOpen.removeLast(marker.count) } else if marker == "`" { line += marker; codeMarked = true } else { line += marker; marked = true }
@@ -328,7 +362,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
             for w in words { line += " " + w }
             if let l = t.last, l == " " || l == "\n" || l == "\t" || l == "\u{a0}" { pendingSpace = true }
         case .start(let name, let attrs, _):
-            if md, pre == 0, let m = inlineMarkers[name] {
+            if let markers, pre == 0, let m = markers[name] {
                 pendingOpen += m
                 if name == "code" { inCode += 1 }
                 continue
@@ -340,6 +374,13 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                 if linkable { pendingOpen += "[" }
                 continue
             }
+            if chat, pre == 0, name == "a" {
+                let href = attrs["href"] ?? ""
+                let linkable = ["http", "https", "mailto"].contains(URL(string: href)?.scheme?.lowercased() ?? "")
+                links.append(linkable ? href : "")
+                linkStarts.append(line.count)
+                continue
+            }
             if inCell, pre == 0, ["br", "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li"].contains(name) {
                 pendingSpace = true
                 continue
@@ -349,7 +390,8 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
             case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table", "hr":
                 if pre > 0 { if !line.isEmpty { lines.append(line); line = "" }; continue }
                 block()
-                if name == "table" { tableRows = 0 }
+                if name == "table" { tableRows = 0; tableRowsSeen = [] }
+                if bullets == .whatsapp, name.count == 2, name.first == "h", Int(name.dropFirst()) != nil { pendingOpen += "*" }
                 guard md else { continue }
                 if name == "hr" { lines.append("---"); marked = true }
                 if name.count == 2, name.first == "h", let n = Int(name.dropFirst()) {
@@ -358,7 +400,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                 }
             case "pre":
                 block()
-                if md, pre == 0 { lines.append("```") }
+                if fences, pre == 0 { lines.append("```") }
                 if pre == 0 { preFrom = lines.count }
                 pre += 1
             case "ul", "ol":
@@ -369,7 +411,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                 if !line.isEmpty { endLine() }
                 let depth = max(lists.count - 1, 0)
                 let indent = md ? String(repeating: " ", count: lists.dropLast().reduce(0) { $0 + $1.width })
-                                : String(repeating: bullets == .dots ? "    " : "  ", count: bullets == .bare ? 0 : depth)
+                                : String(repeating: bullets == .dots || chat ? "    " : "  ", count: bullets == .bare ? 0 : depth)
                 if bullets == .bare {
                     line = ""
                 } else if var top = lists.popLast() {
@@ -382,9 +424,20 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                     line = bullet(depth: 0) + " "
                 }
                 if md { marked = true }
+            case "thead":
+                inHead = true
             case "tr":
                 if !line.isEmpty { endLine() }
                 cellInRow = 0
+                rowCells = []
+                rowIsHeader = true
+            case "td" where chat, "th" where chat:
+                cellStash = line
+                line = ""
+                if name == "td", !inHead { rowIsHeader = false }
+                cellInRow += 1
+                inCell = true
+                pendingSpace = false
             case "td", "th":
                 if md { line += cellInRow == 0 ? "| " : " | " } else if cellInRow > 0 { line += "\t" }
                 cellInRow += 1
@@ -393,7 +446,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
             default: break
             }
         case .end(let name):
-            if md, pre == 0, let m = inlineMarkers[name] {
+            if let markers, pre == 0, let m = markers[name] {
                 close(m)
                 if name == "code" { inCode = max(inCode - 1, 0) }
                 continue
@@ -409,13 +462,26 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                 marked = true
                 continue
             }
+            if chat, pre == 0, name == "a" {
+                guard let href = links.popLast(), let start = linkStarts.popLast(), !href.isEmpty else { continue }
+                let words = String(line.dropFirst(min(start, line.count))).trimmingCharacters(in: .whitespaces)
+                let shown = words.trimmingCharacters(in: CharacterSet(charactersIn: "*_~`"))
+                if shown.isEmpty { append(href) } else if !href.contains(shown) { line += " (\(href))" }
+                continue
+            }
             if inCell, !["td", "th", "tr", "table"].contains(name) {
                 if pre == 0, ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li"].contains(name) { pendingSpace = true }
                 continue
             }
             switch name {
+            case "table" where chat:
+                if !line.isEmpty { endLine() }
+                writeRows(tableRowsSeen)
+                tableRowsSeen = []
+                pendingBlank = true
             case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table", "hr":
                 if pre > 0 { continue }
+                if bullets == .whatsapp, name.count == 2, name.first == "h", Int(name.dropFirst()) != nil { close("*") }
                 if !line.isEmpty { endLine() }
                 pendingBlank = name != "div"
             case "pre":
@@ -427,7 +493,7 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                         if bullets == .bare, preFrom < lines.count {
                             lines.replaceSubrange(preFrom..., with: dedented(lines[preFrom...].joined(separator: "\n")).components(separatedBy: "\n"))
                         }
-                        if md { lines.append("```") }
+                        if fences { lines.append("```") }
                         pendingBlank = true
                     }
                 }
@@ -436,6 +502,18 @@ private func renderText(_ html: String, _ bullets: BulletStyle) -> (text: String
                 if !line.isEmpty { endLine() }
                 _ = lists.popLast()
                 if lists.isEmpty { pendingBlank = true }
+            case "thead":
+                inHead = false
+            case "td" where chat, "th" where chat:
+                rowCells.append(line.trimmingCharacters(in: .whitespaces))
+                line = cellStash
+                pendingOpen = ""
+                pendingSpace = false
+                inCell = false
+            case "tr" where chat:
+                if !rowCells.isEmpty { tableRowsSeen.append((rowCells, rowIsHeader)) }
+                rowCells = []
+                inCell = false
             case "td", "th":
                 inCell = false
             case "li", "tr":

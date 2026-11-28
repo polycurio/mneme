@@ -53,7 +53,7 @@ let pasteFormatterTests: [TestCase] = [
         expectEqual(r.string(PasteType.plain), "Plan:\n\none\ntwo")
         expect(!r.types.contains(PasteType.html))
         r.press(into: "net.whatsapp.WhatsApp")
-        expectEqual(r.string(PasteType.plain), "Plan:\n\n• one\n• two", "a chat gets dots, not the terminal's dashes")
+        expectEqual(r.string(PasteType.plain), "Plan:\n\n• *one*\n• two", "a chat gets dots, not the terminal's dashes")
         r.press(into: "com.apple.Notes")
         expect(r.types.contains("org.chromium.source-url"), "back home it is the original, private types included")
     },

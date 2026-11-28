@@ -169,7 +169,16 @@ struct CardView: View, Equatable {
 
     private var footer: some View {
         HStack {
-            Text(footerText(item)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            if item.kind == .link {
+                // The address itself, in link blue and underlined, so a link reads as one at a glance.
+                HStack(spacing: 3) {
+                    Image(systemName: "link").font(.system(size: 9, weight: .bold))
+                    Text(linkAddress(item)).font(.system(size: 11, weight: .medium)).underline().lineLimit(1).truncationMode(.middle)
+                }
+                .foregroundStyle(Color(nsColor: .linkColor))
+            } else {
+                Text(footerText(item)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            }
             Spacer()
             if index < 9 {
                 Text("⌘\(index + 1)").font(.system(size: 10, weight: .medium)).foregroundStyle(.tertiary)

@@ -55,6 +55,17 @@ public func relativeTimeLong(_ date: Date, now: Date = Date(), calendar: Calenda
 }
 
 /// The line at the bottom of a card.
+/// A link's address as people read it: no scheme, `www.` or trailing slash ("github.com/polycurio").
+public func linkAddress(_ item: Item) -> String {
+    let raw = item.text ?? item.preview
+    guard let u = URL(string: raw), let host = u.host, !host.isEmpty else { return raw }
+    var s = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    if let port = u.port { s += ":\(port)" }
+    if u.path != "/" { s += u.path }
+    if let q = u.query, !q.isEmpty { s += "?" + q }
+    return s
+}
+
 public func footerText(locale: Locale = .current, _ item: Item) -> String {
     switch item.kind {
     case .text, .richText:

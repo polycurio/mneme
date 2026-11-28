@@ -30,8 +30,10 @@ public enum PasteTarget: String, Sendable {
     case code
     /// Terminals, including the one inside a code editor: text only, no bullets or indents.
     case terminal
-    /// Chats that take text only: text with bullet characters.
+    /// Chats that take text only: text with bullet characters, a table as one block per row.
     case plainChat
+    /// WhatsApp: text with WhatsApp's own bold, italic and code marks.
+    case whatsapp
     /// Mail, documents, notes, chat apps that read formatting: structure without looks.
     case rich
 
@@ -39,7 +41,7 @@ public enum PasteTarget: String, Sendable {
         switch self {
         case .spreadsheet: return .original
         case .code: return .markdown
-        case .terminal, .plainChat: return .plain
+        case .terminal, .plainChat, .whatsapp: return .plain
         case .rich: return .clean
         }
     }
@@ -48,6 +50,8 @@ public enum PasteTarget: String, Sendable {
         switch self {
         case .code: return .dashes
         case .terminal: return .bare
+        case .plainChat: return .chat
+        case .whatsapp: return .whatsapp
         default: return .dots
         }
     }
@@ -118,22 +122,24 @@ public enum PasteRules {
         "com.vscodium",
     ]
 
+    static let whatsapp: Set<String> = ["net.whatsapp.WhatsApp", "desktop.WhatsApp"]
     static let plainChats: Set<String> = [
-        "net.whatsapp.WhatsApp", "desktop.WhatsApp", "ru.keepcoder.Telegram", "org.telegram.desktop", "com.apple.MobileSMS",
-        "com.hnc.Discord", "org.whispersystems.signal-desktop",
+        "ru.keepcoder.Telegram", "org.telegram.desktop", "com.apple.MobileSMS", "com.hnc.Discord", "org.whispersystems.signal-desktop",
     ]
-    static let plainChatSites: Set<String> = ["WhatsApp", "Telegram"]
+    static let plainChatSites: Set<String> = ["Telegram"]
 
     public static func target(bundle: String?, site: String?) -> PasteTarget {
         guard let bundle else { return .rich }
         if let site {
             if spreadsheetSites.contains(site) { return .spreadsheet }
+            if site == "WhatsApp" { return .whatsapp }
             if plainChatSites.contains(site) { return .plainChat }
             return .rich
         }
         if spreadsheets.contains(bundle) { return .spreadsheet }
         if terminals.contains(bundle) { return .terminal }
         if codeApps.contains(bundle) || codePrefixes.contains(where: bundle.hasPrefix) { return .code }
+        if whatsapp.contains(bundle) { return .whatsapp }
         if plainChats.contains(bundle) { return .plainChat }
         return .rich
     }
@@ -202,6 +208,9 @@ public struct PasteVersions: Sendable {
     public var markdown: String? = nil
     /// For a terminal: no bullets, Markdown or indents. Nil: the copy's plain text with dashes.
     public var bare: String? = nil
+    /// For a text-only chat and for WhatsApp (tables as blocks, links spelled out). Nil: the plain text with dots.
+    public var chat: String? = nil
+    public var whatsapp: String? = nil
 
     /// The version that is really pasted: the original when the asked one would be the same as the copy.
     public func effective(_ v: PasteVersion) -> PasteVersion {
@@ -222,6 +231,8 @@ public struct PasteVersions: Sendable {
             case .dashes, .markdown: text = plainDashes
             case .bare: text = bare ?? plainDashes
             case .dots: text = plainDots
+            case .chat: text = chat ?? plainDots
+            case .whatsapp: text = whatsapp ?? plainDots
             }
             return [Representation(index: 0, type: PasteType.plain, data: Data(text.utf8))]
         case .markdown:
@@ -251,7 +262,8 @@ public func pasteVersions(_ reps: [Representation], sourceBundle: String?, richT
         return PasteVersions(original: reps,
                              clean: [Representation(type: PasteType.html, data: Data(clean.utf8)), Representation(type: PasteType.plain, data: Data(dots.utf8))],
                              plainDots: dots, plainDashes: dashes, markdown: markdownText(fromHTML: html),
-                             bare: plainText(fromHTML: clean, bullets: .bare))
+                             bare: plainText(fromHTML: clean, bullets: .bare), chat: plainText(fromHTML: clean, bullets: .chat),
+                             whatsapp: plainText(fromHTML: clean, bullets: .whatsapp))
     }
     if let rich = reps.first(where: { $0.type == PasteType.rtfd }) ?? reps.first(where: { $0.type == PasteType.rtf }) {
         guard rich.data.count <= maxFormattedHTMLBytes, let html = richTextToHTML?(rich.data, rich.type == PasteType.rtfd) else { return nil }
@@ -261,7 +273,8 @@ public func pasteVersions(_ reps: [Representation], sourceBundle: String?, richT
         return PasteVersions(original: reps,
                              clean: [Representation(type: PasteType.html, data: Data(html.utf8)), Representation(type: PasteType.plain, data: Data(dots.utf8))],
                              plainDots: dots, plainDashes: dashes, markdown: markdownText(fromHTML: html),
-                             bare: plainText(fromHTML: html, bullets: .bare))
+                             bare: plainText(fromHTML: html, bullets: .bare), chat: plainText(fromHTML: html, bullets: .chat),
+                             whatsapp: plainText(fromHTML: html, bullets: .whatsapp))
     }
     guard let plain else { return nil }
     guard looksLikeMarkdown(plain) else {
@@ -273,7 +286,8 @@ public func pasteVersions(_ reps: [Representation], sourceBundle: String?, richT
     let html = markdownToHTML(plain)
     return PasteVersions(original: reps,
                          clean: [Representation(type: PasteType.html, data: Data(html.utf8)), Representation(type: PasteType.plain, data: Data(plain.utf8))],
-                         plainDots: plain, plainDashes: plain, markdown: plain, bare: plainText(fromHTML: html, bullets: .bare))
+                         plainDots: plain, plainDashes: plain, markdown: plain, bare: plainText(fromHTML: html, bullets: .bare),
+                         chat: plainText(fromHTML: html, bullets: .chat), whatsapp: plainText(fromHTML: html, bullets: .whatsapp))
 }
 
 /// One line of the paste log: no content, only where from, where to, what was given and why.

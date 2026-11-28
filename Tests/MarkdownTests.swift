@@ -179,3 +179,61 @@ let terminalPasteTests: [TestCase] = [
         expectEqual(b.string(PasteType.plain), "open ~/x\n--fast")
     },
 ]
+
+/// What VS Code's chat panel puts on the clipboard for a table of apps with download links.
+private let appsTable = "<meta charset='utf-8'><table style=\"color: rgb(248, 248, 242);\"><thead><tr><th>App</th><th>What it does</th><th>Download</th></tr></thead><tbody><tr><td>Mneme</td><td>Clipboard history</td><td><a href=\"https://x.dev/mneme.zip\" target=\"_blank\">https://x.dev/mneme.zip</a></td></tr><tr><td>Sema</td><td>Screenshots</td><td><a href=\"https://x.dev/sema.zip\">get it</a></td></tr></tbody></table>"
+
+let chatPasteTests: [TestCase] = [
+    test("should write a table for WhatsApp as one block per row with a bold title and labelled cells") {
+        expectEqual(plainText(fromHTML: cleanHTML(appsTable), bullets: .whatsapp),
+                    "*Mneme*\nWhat it does: Clipboard history\nDownload: https://x.dev/mneme.zip\n\n*Sema*\nWhat it does: Screenshots\nDownload: get it (https://x.dev/sema.zip)")
+    },
+    test("should write the same blocks without WhatsApp's marks for other chats") {
+        expectEqual(plainText(fromHTML: cleanHTML(appsTable), bullets: .chat),
+                    "Mneme\nWhat it does: Clipboard history\nDownload: https://x.dev/mneme.zip\n\nSema\nWhat it does: Screenshots\nDownload: get it (https://x.dev/sema.zip)")
+    },
+    test("should leave out labels when a table has no heading row, and skip empty cells") {
+        let html = "<table><tr><td>a</td><td>b</td><td></td></tr><tr><td>c</td><td>d</td><td>e</td></tr></table>"
+        expectEqual(plainText(fromHTML: html, bullets: .chat), "a\nb\n\nc\nd\ne")
+    },
+    test("should keep a table that is only a heading row on one line") {
+        expectEqual(plainText(fromHTML: "<table><tr><th>A</th><th>B</th></tr></table>", bullets: .chat), "A · B")
+    },
+    test("should use WhatsApp's bold, italic, strike, code and code block marks, and bold headings") {
+        let html = "<h2>Plan</h2><p><strong>Bold</strong>, <em>it</em>, <s>old</s> and <code>ls</code></p><pre><code>a\n  b</code></pre>"
+        expectEqual(plainText(fromHTML: html, bullets: .whatsapp), "*Plan*\n\n*Bold*, _it_, ~old~ and `ls`\n\n```\na\n  b\n```")
+        expectEqual(plainText(fromHTML: html, bullets: .chat), "Plan\n\nBold, it, old and ls\n\na\n  b")
+    },
+    test("should spell out a link's address after its words, once") {
+        expectEqual(plainText(fromHTML: "<p>See <a href=\"https://a.b/c\">the doc</a> and <a href=\"https://a.b/d\">a.b/d</a>.</p>", bullets: .chat),
+                    "See the doc (https://a.b/c) and a.b/d.")
+        expectEqual(plainText(fromHTML: "<p><a href=\"mailto:me@x.y\">me@x.y</a> <a href=\"javascript:x()\">run</a></p>", bullets: .chat), "me@x.y run")
+    },
+    test("should send WhatsApp, in the app or on the web, WhatsApp's form and Telegram or Messages the plain chat form") {
+        expectEqual(PastePlace(sourceBundle: "a", targetBundle: "net.whatsapp.WhatsApp").target, .whatsapp)
+        expectEqual(PastePlace(sourceBundle: "a", targetBundle: "app.zen-browser.zen", windowTitle: "(2) WhatsApp").target, .whatsapp)
+        expectEqual(PastePlace(sourceBundle: "a", targetBundle: "ru.keepcoder.Telegram").target, .plainChat)
+        expectEqual(PastePlace(sourceBundle: "a", targetBundle: "com.apple.MobileSMS").target, .plainChat)
+        expectEqual(PasteTarget.whatsapp.version, .plain)
+    },
+    test("should paste a copied table into WhatsApp as blocks and into Messages without marks") {
+        let b = Board()
+        b.copy(copyOf(appsTable, plain: "App\tWhat it does\tDownload"), from: "com.microsoft.VSCode")
+        b.press(into: "net.whatsapp.WhatsApp")
+        expect(b.string(PasteType.plain)?.hasPrefix("*Mneme*\nWhat it does: Clipboard history\n") == true, b.string(PasteType.plain) ?? "")
+        b.press(into: "com.apple.MobileSMS")
+        expect(b.string(PasteType.plain)?.hasPrefix("Mneme\nWhat it does: Clipboard history\n") == true, b.string(PasteType.plain) ?? "")
+    },
+    test("should show a link's address without scheme, www or a trailing slash") {
+        func address(_ s: String) -> String {
+            let d = Date()
+            return linkAddress(Item(id: UUID(), kind: .link, title: nil, text: s, preview: s, hash: "", byteSize: 0, charCount: 0, source: nil,
+                                    fileURLs: [], linkTitle: nil, linkImage: nil, ocrText: nil, thumb: nil, width: nil, height: nil,
+                                    createdAt: d, updatedAt: d, lastUsedAt: d, inHistory: true, deletedAt: nil))
+        }
+        expectEqual(address("https://www.github.com/polycurio/"), "github.com/polycurio")
+        expectEqual(address("https://github.com/"), "github.com")
+        expectEqual(address("http://localhost:8080/a?b=1"), "localhost:8080/a?b=1")
+        expectEqual(address("not a url"), "not a url")
+    },
+]

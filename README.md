@@ -22,7 +22,8 @@ shortcut changeable. About 22 MB of memory when idle.
   and a right click get it too): spreadsheets get it as copied, mail, documents and chat apps get its
   structure without the source's colours and fonts, code editors (and the AI chat boxes in them) get
   Markdown, with bold, numbered lists and tables written out, terminals (VS Code's and Cursor's built-in one too)
-  get text with no Markdown, bullets or indents, and plain-text chats get `•` bullets. Markdown-looking plain text, and rich text from Word, Pages, TextEdit or Notes,
+  get text with no Markdown, bullets or indents, and chats get `•` bullets, a table as one block per row and links spelled out, with WhatsApp's
+  own `*bold*`, `_italic_` and code marks in WhatsApp. Markdown-looking plain text, and rich text from Word, Pages, TextEdit or Notes,
   becomes clean formatted text where formatting is taken.
   ⌥⇧⌘V pastes plain text and ⌃⌥⌘V the original anywhere (⇧↩ and ⌥↩ in the shelf); choosing the same way twice for
   one place makes it the rule there. Settings → Pasting; a content-free log of pastes is kept in `paste-log.jsonl`.
