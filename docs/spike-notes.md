@@ -44,3 +44,13 @@
 - Physical footprint: 22.4-23.4 MB after 20 opens, 21.9-22.8 MB after 60 s idle, peak 25.8-26.6 MB (target under
   30 MB; Paste 54.2 MB). CPU over idle 0.0%.
 - SwiftUI card row is fast enough; no NSCollectionView needed.
+
+## Which app a ⌘V goes to (2026-11-29, 0.7)
+
+- `NSWorkspace.didActivateApplicationNotification` is delivered on the main thread, so under load it can arrive
+  after a ⌘V pressed right after ⌘Tab: on 11-28 a table copied in VS Code and pasted into WhatsApp three seconds
+  later was formatted for VS Code (the paste log named VS Code as the target).
+- The key itself knows: a tap at `.cgAnnotatedSessionEventTap` sees the event after macOS has chosen its process,
+  in `eventTargetUnixProcessID`. Mneme formats for that process and keeps the notice for Edit > Paste.
+- Asking instead at ⌘V time failed: the system-wide `kAXFocusedApplicationAttribute` returned `-25204` (cannot
+  complete) in 2-3 ms, and the top on-screen window from `CGWindowListCopyWindowInfo` took 83 ms.
