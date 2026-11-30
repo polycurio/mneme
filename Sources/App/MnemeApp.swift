@@ -183,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         model.captureAllowed = watcher.captureAllowed
         watcher.start()
+        DispatchQueue.main.async { MainActor.assumeIsolated { _ = Chimes.shared.warm() } }
         ocr.start()
         if o.log {
             FileHandle.standardError.write("permissions: accessibility=\(AXIsProcessTrusted()) clipboard=\(Watcher.accessAllowed()) path=\(Bundle.main.bundlePath)\n".data(using: .utf8)!)

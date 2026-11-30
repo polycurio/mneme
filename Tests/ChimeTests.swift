@@ -119,4 +119,29 @@ let chimePlayerTests: [TestCase] = [
             expect(!Chimes.shared.play(.copy, defaults: d))
         }
     },
+    test("should make the copy and paste sounds at launch when both are on") {
+        MainActor.assumeIsolated {
+            let d = UserDefaults(suiteName: "mneme-chime-\(UUID().uuidString)")!
+            Pref.register(d)
+            expectEqual(Chimes.shared.warm(defaults: d, silentPlay: false), ["drop", "pluck"])
+        }
+    },
+    test("should make no sound at launch when sounds are off") {
+        MainActor.assumeIsolated {
+            let d = UserDefaults(suiteName: "mneme-chime-\(UUID().uuidString)")!
+            Pref.register(d)
+            d.set(false, forKey: Pref.soundOnCopy)
+            d.set(false, forKey: Pref.soundOnPaste)
+            expectEqual(Chimes.shared.warm(defaults: d, silentPlay: false), [])
+        }
+    },
+    test("should make the default sound at launch when the chosen system sound is missing") {
+        MainActor.assumeIsolated {
+            let d = UserDefaults(suiteName: "mneme-chime-\(UUID().uuidString)")!
+            Pref.register(d)
+            d.set(false, forKey: Pref.soundOnPaste)
+            d.set("system:NoSuchSound", forKey: Pref.sound)
+            expectEqual(Chimes.shared.warm(defaults: d, silentPlay: false), ["system:NoSuchSound"])
+        }
+    },
 ]

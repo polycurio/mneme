@@ -22,6 +22,20 @@ final class Chimes {
         return true
     }
 
+    /// At launch: makes the sounds that are on, and plays the first once at volume 0 so the Mac's audio is started.
+    /// Without it the first copy after launch chimes about 140 ms late; warmed, about 45 ms. Returns the ids made.
+    @discardableResult
+    func warm(defaults d: UserDefaults = .standard, silentPlay: Bool = true) -> [String] {
+        let on = [ChimeEvent.copy, .paste].filter { d.bool(forKey: $0 == .copy ? Pref.soundOnCopy : Pref.soundOnPaste) }
+        let ids = on.map { Self.soundID(for: $0, defaults: d) }
+        let made = ids.filter { sound($0, level: 0, steady: false, deviceDecibels: nil) != nil }
+        if silentPlay, let first = made.first, let s = sound(first, level: 0, steady: false, deviceDecibels: nil) {
+            s.volume = 0
+            s.play()
+        }
+        return made
+    }
+
     static func soundID(for event: ChimeEvent, defaults d: UserDefaults) -> String {
         event == .copy ? d.string(forKey: Pref.sound) ?? Pref.defaultSound : d.string(forKey: Pref.pasteSound) ?? Pref.defaultPasteSound
     }
