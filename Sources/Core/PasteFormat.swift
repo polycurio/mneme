@@ -302,9 +302,12 @@ public struct PasteLogEntry: Codable, Equatable, Sendable {
     /// "cmd-v", "shelf", "shortcut".
     public var via: String
     public var markdown: Bool
+    /// True when the paste went to a code editor's built-in terminal; left out otherwise.
+    public var terminal: Bool?
 
     public init(time: Date, place: PastePlace, version: PasteVersion, reason: String, via: String, markdown: Bool) {
         self.time = time; source = place.sourceBundle; target = place.targetBundle; site = place.site
+        terminal = place.inTerminal ? true : nil
         self.version = version; self.reason = reason; self.via = via; self.markdown = markdown
     }
 }

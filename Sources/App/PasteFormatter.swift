@@ -45,7 +45,9 @@ final class PasteFormatter: @unchecked Sendable {
     /// Follows the app in front, so ⌘V knows where it goes without asking AppKit off the main thread.
     @MainActor
     func watchFrontApp() {
-        setFront(NSWorkspace.shared.frontmostApplication)
+        let app = NSWorkspace.shared.frontmostApplication
+        setFront(app)
+        wakeEditor(app?.bundleIdentifier, app?.processIdentifier ?? 0)
         activation = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             self?.frontMoved(bundle: app?.bundleIdentifier, name: app?.localizedName, pid: app?.processIdentifier ?? 0)
@@ -56,6 +58,7 @@ final class PasteFormatter: @unchecked Sendable {
     /// click gets it too, not only ⌘V.
     func frontMoved(bundle: String?, name: String?, pid: pid_t) {
         setFront(bundle: bundle, name: name, pid: pid)
+        wakeEditor(bundle, pid)
         apply(via: nil)
     }
 
@@ -247,16 +250,43 @@ final class PasteFormatter: @unchecked Sendable {
     }
 
     /// True when a code editor's built-in terminal has the keyboard: its focused element is xterm.js's input field.
+    /// Electron builds that element only while an assistive app asks for it (AXEnhancedUserInterface), which takes
+    /// about 2 s, too long to hold a ⌘V; so a failed read only wakes it, and the editor is woken ahead of time when it
+    /// comes to the front, when Mneme starts, and when something is copied in it.
     private func inTerminal(_ bundle: String?, _ pid: pid_t) -> Bool {
         guard let bundle, PasteRules.editorsWithTerminal.contains(bundle), pid > 0, AXIsProcessTrusted() else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
+        guard let focused = focusedElement(app) else {
+            wake(app)
+            return false
+        }
+        var classes: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(focused, "AXDOMClassList" as CFString, &classes) == .success else { return false }
+        return (classes as? [String])?.contains("xterm-helper-textarea") == true
+    }
+
+    private func wake(_ app: AXUIElement) {
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
+
+    private func focusedElement(_ app: AXUIElement) -> AXUIElement? {
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success, let focused,
-              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
-        var classes: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(focused as! AXUIElement, "AXDOMClassList" as CFString, &classes) == .success else { return false }
-        return (classes as? [String])?.contains("xterm-helper-textarea") == true
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        return (focused as! AXUIElement)
+    }
+
+    /// A code editor came to the front: its accessibility is woken now, so the ⌘V that follows finds the terminal
+    /// without waiting.
+    private func wakeEditor(_ bundle: String?, _ pid: pid_t) {
+        guard let bundle, PasteRules.editorsWithTerminal.contains(bundle), pid > 0 else { return }
+        queue.async { [self] in
+            guard AXIsProcessTrusted() else { return }
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.1)
+            wake(app)
+        }
     }
 
     private func title(_ bundle: String?, _ pid: pid_t) -> String? {

@@ -205,5 +205,13 @@ let pasteFormatTests: [TestCase] = [
         let json = String(data: try! JSONEncoder().encode(e), encoding: .utf8)!
         expect(json.contains("\"site\":\"Gmail\""), json)
         expect(json.contains("\"version\":\"clean\""), json)
+        expect(!json.contains("terminal"), json)
+    },
+    test("should log a paste into a code editor's built-in terminal as one") {
+        let place = PastePlace(sourceBundle: "com.microsoft.VSCode", targetBundle: "com.microsoft.VSCode", inTerminal: true)
+        let e = PasteLogEntry(time: Date(timeIntervalSince1970: 0), place: place, version: .plain, reason: "rule", via: "cmd-v", markdown: false)
+        let json = String(data: try! JSONEncoder().encode(e), encoding: .utf8)!
+        expect(json.contains("\"terminal\":true"), json)
+        expect(json.contains("\"version\":\"plain\""), json)
     },
 ]
