@@ -14,6 +14,8 @@ final class PasteFormatter: @unchecked Sendable {
         /// except when the user asks for plain text.
         var reformats: Bool
         var markdown: Bool
+        /// The copy's content hash, which names it in the paste log and in reports.
+        var item: String?
         var source: String?
         var sourceName: String?
         /// The clipboard's change count while it holds this copy.
@@ -21,10 +23,19 @@ final class PasteFormatter: @unchecked Sendable {
         var current: PasteVersion
         /// Plain text differs by place (dashes for code, dots for chats).
         var bullets: BulletStyle = .dots
+        /// False for a clipboard Mneme did not save (a password, an excluded app, capture paused): the paste log
+        /// must not keep its text either.
+        var saved = true
+
+        func logged(_ v: PasteVersion, target: PasteTarget) -> [Representation]? {
+            saved ? versions.representations(v, target: target) : nil
+        }
     }
 
     private let lock = NSLock()
     private var managed: Managed?
+    /// A copy with nothing to fix (no versions), so its pastes are still logged as copied.
+    private var asCopied: (item: String?, source: String?, changeCount: Int)?
     private var front: (bundle: String?, name: String?, pid: pid_t) = (nil, nil, 0)
     private var learning: PasteLearning
     private let pasteboard: NSPasteboard
@@ -74,15 +85,16 @@ final class PasteFormatter: @unchecked Sendable {
     // MARK: copies
 
     /// A new copy was stored. Its forms are built off the main thread; until then ⌘V pastes it as copied.
-    func copied(_ reps: [Representation], source: SourceApp?, changeCount: Int) {
+    func copied(_ reps: [Representation], source: SourceApp?, changeCount: Int, item: String? = nil) {
         queue.async { [self] in
             let versions = pasteVersions(reps, sourceBundle: source?.bundleID, richTextToHTML: htmlFromRichText)
             lock.lock()
             if let versions {
-                managed = Managed(versions: versions, reformats: true, markdown: isMarkdown(reps), source: source?.bundleID,
+                managed = Managed(versions: versions, reformats: true, markdown: isMarkdown(reps), item: item, source: source?.bundleID,
                                   sourceName: source?.name, changeCount: changeCount, current: .original)
             } else if managed.map({ $0.changeCount <= changeCount }) ?? true {
                 managed = nil
+                asCopied = (item, source?.bundleID, changeCount)
             }
             lock.unlock()
             // The user may already be in the app they will paste into.
@@ -108,13 +120,15 @@ final class PasteFormatter: @unchecked Sendable {
     /// The paste stack just put an item on the clipboard (main thread or the key watcher's thread): it is formatted
     /// like any copy, at once for the app in front.
     func adoptStackItem(_ reps: [Representation], changeCount: Int) {
+        let hash = contentHash(reps)
         lock.lock()
-        let source = stackSources[contentHash(reps)]
+        let source = stackSources[hash]
         lock.unlock()
         let versions = pasteVersions(reps, sourceBundle: source?.bundleID, richTextToHTML: htmlFromRichText)
         lock.lock()
-        managed = versions.map { Managed(versions: $0, reformats: true, markdown: isMarkdown(reps), source: source?.bundleID,
+        managed = versions.map { Managed(versions: $0, reformats: true, markdown: isMarkdown(reps), item: hash, source: source?.bundleID,
                                          sourceName: source?.name, changeCount: changeCount, current: .original) }
+        if versions == nil { asCopied = (hash, source?.bundleID, changeCount) }
         lock.unlock()
         apply(via: nil)
     }
@@ -141,14 +155,23 @@ final class PasteFormatter: @unchecked Sendable {
         guard defaults.bool(forKey: Pref.formatOnCommandV) else { return }
         lock.lock(); defer { lock.unlock() }
         // Unknown app in front: nowhere to suit, leave the clipboard as it is.
-        guard var m = managed, pasteboard.changeCount == m.changeCount, front.bundle != nil else { return }
+        guard front.bundle != nil else { return }
+        guard var m = managed, pasteboard.changeCount == m.changeCount else {
+            if let via, let c = asCopied, c.changeCount == pasteboard.changeCount {
+                log(place(c.source, front.bundle, front.pid), .original, reason: "as-copied", via: via, markdown: false, item: c.item, output: nil)
+            }
+            return
+        }
         let place = place(m.source, front.bundle, front.pid)
         let v = m.versions.effective(m.reformats ? PasteRules.version(for: place, learned: learning) : .original)
         if v != m.current || (v == .plain && m.bullets != place.target.bullets) {
             write(&m, v, target: place.target)
             managed = m
         }
-        if let via { log(place, v, reason: m.reformats ? pasteReason(place, learned: learning) : "not-reformatted", via: via, markdown: m.markdown) }
+        if let via {
+            log(place, v, reason: m.reformats ? pasteReason(place, learned: learning) : "not-reformatted", via: via, markdown: m.markdown,
+                item: m.item, output: m.logged(v, target: place.target))
+        }
     }
 
     /// Locked.
@@ -165,12 +188,12 @@ final class PasteFormatter: @unchecked Sendable {
     /// Puts a stored item on the clipboard in the form for `target` (nil: only copying, so as copied), or in the
     /// form the user chose, which is learned for that place. Main thread. Returns the clipboard's change count.
     @MainActor
-    func put(_ reps: [Representation], text: String?, source: SourceApp?, target: NSRunningApplication?, as chosen: PasteVersion?) -> Int {
+    func put(_ reps: [Representation], text: String?, source: SourceApp?, item: String? = nil, target: NSRunningApplication?, as chosen: PasteVersion?) -> Int {
         let built = pasteVersions(reps, sourceBundle: source?.bundleID, richTextToHTML: htmlFromRichText)
         let plain = text ?? reps.first { $0.type == PasteType.plain }.flatMap { String(data: $0.data, encoding: .utf8) } ?? ""
         let versions = built ?? PasteVersions(original: reps, clean: reps, plainDots: plain, plainDashes: plain)
         let markdown = built != nil && isMarkdown(reps)
-        var m = Managed(versions: versions, reformats: built != nil, markdown: markdown, source: source?.bundleID,
+        var m = Managed(versions: versions, reformats: built != nil, markdown: markdown, item: item, source: source?.bundleID,
                         sourceName: source?.name, changeCount: -1, current: .original)
         lock.lock(); defer { lock.unlock() }
         guard let target else {
@@ -184,7 +207,8 @@ final class PasteFormatter: @unchecked Sendable {
         write(&m, v, target: place.target)
         managed = m
         if let chosen { learn(chosen, place, targetName: target.localizedName) }
-        log(place, v, reason: chosen != nil ? "chosen" : smart ? pasteReason(place, learned: learning) : "off", via: "shelf", markdown: m.markdown)
+        log(place, v, reason: chosen != nil ? "chosen" : smart ? pasteReason(place, learned: learning) : "off", via: "shelf", markdown: m.markdown,
+            item: m.item, output: m.logged(v, target: place.target))
         return m.changeCount
     }
 
@@ -209,14 +233,15 @@ final class PasteFormatter: @unchecked Sendable {
             let built = pasteVersions(reps, sourceBundle: nil, richTextToHTML: htmlFromRichText)
             let plain = reps.first { $0.type == PasteType.plain }.flatMap { String(data: $0.data, encoding: .utf8) } ?? ""
             m = Managed(versions: built ?? PasteVersions(original: reps, clean: reps, plainDots: plain, plainDashes: plain),
-                        reformats: built != nil, markdown: false, source: nil, sourceName: nil, changeCount: snap.changeCount, current: .original)
+                        reformats: built != nil, markdown: false, item: nil, source: nil, sourceName: nil,
+                        changeCount: snap.changeCount, current: .original, saved: false)
         }
         if v == .plain, m.versions.plainDots.isEmpty { return false }
         let place = place(m.source, targetBundle, pid)
         write(&m, v, target: place.target)
         managed = m
         learn(v, place, targetName: targetName)
-        log(place, v, reason: "chosen", via: "shortcut", markdown: m.markdown)
+        log(place, v, reason: "chosen", via: "shortcut", markdown: m.markdown, item: m.item, output: m.logged(v, target: place.target))
         return true
     }
 
@@ -301,24 +326,47 @@ final class PasteFormatter: @unchecked Sendable {
         return title as? String
     }
 
+    // MARK: reports
+
+    /// Saves a report of a paste that came out wrong: the user's words, the copy as copied and its last pastes from
+    /// the log. Calls back on the main thread with the file, or nil when it could not be written.
+    func fileReport(_ comment: String, item: Item, reps: [Representation], in folder: URL, mneme: String, then: @escaping @Sendable (URL?) -> Void) {
+        queue.async { [logURL] in
+            let log = logURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+            let report = PasteReport(time: Date(), comment: comment, mneme: mneme, item: item, reps: reps, pastes: tracedPastes(of: item.hash, in: log))
+            var saved: URL?
+            if let data = try? report.json() {
+                let url = folder.appendingPathComponent(report.fileName)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                if (try? data.write(to: url, options: .atomic)) != nil { saved = url }
+            }
+            DispatchQueue.main.async { then(saved) }
+        }
+    }
+
     // MARK: log
 
-    /// One JSON line per paste (apps, site, form and why; never the content), for refining the rules from real use.
-    /// Kept under 1 MB, the previous file kept as .1.
-    private func log(_ place: PastePlace, _ v: PasteVersion, reason: String, via: String, markdown: Bool) {
+    private var logged = 0
+
+    /// One JSON line per paste: apps, site, form and why, which copy (its hash) and what it pasted (`output`: nil
+    /// when it was the copy as copied). The text forms are read on the queue, never in the key press. Pruned to the
+    /// last `traceKeep` pastes of `traceDays` days on the first paste after launch and every 100 after.
+    private func log(_ place: PastePlace, _ v: PasteVersion, reason: String, via: String, markdown: Bool, item: String?, output: [Representation]?) {
         guard let logURL else { return }
-        let entry = PasteLogEntry(time: Date(), place: place, version: v, reason: reason, via: via, markdown: markdown)
-        queue.async {
+        let time = Date()
+        queue.async { [self] in
+            let entry = PasteLogEntry(time: time, place: place, version: v, reason: reason, via: via, markdown: markdown,
+                                      item: item, output: output.map { readableForms($0, cap: traceTextCap) })
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             guard var line = try? encoder.encode(entry) else { return }
             line.append(0x0a)
-            let fm = FileManager.default
-            if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 1_000_000 {
-                let old = logURL.appendingPathExtension("1")
-                try? fm.removeItem(at: old)
-                try? fm.moveItem(at: logURL, to: old)
+            if logged % 100 == 0, let old = try? String(contentsOf: logURL, encoding: .utf8) {
+                let kept = prunedTrace(old, now: time).joined(separator: "\n")
+                try? Data((kept.isEmpty ? "" : kept + "\n").utf8).write(to: logURL, options: .atomic)
+                try? FileManager.default.removeItem(at: logURL.appendingPathExtension("1"))
             }
+            logged += 1
             if let h = try? FileHandle(forWritingTo: logURL) {
                 h.seekToEndOfFile()
                 h.write(line)

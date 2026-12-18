@@ -38,6 +38,7 @@ final class ShelfController: NSObject, NSWindowDelegate {
             case .editImage(let item): hide(); onEditImage(item)
             case .stopStack: onStopStack()
             case .openSettings: hide(); onOpenSettings()
+            case .report(let item, let comment): report(item, comment)
             }
         }
     }
@@ -238,7 +239,7 @@ final class ShelfController: NSObject, NSWindowDelegate {
         let searchEmpty = model.searchText.isEmpty
 
         switch model.overlay {
-        case .rename, .newPinboard, .confirmDelete:
+        case .rename, .newPinboard, .confirmDelete, .report:
             if key == kVK_Escape { model.overlay = nil; return true }
             return false
         case .preview(let item):
@@ -337,11 +338,25 @@ final class ShelfController: NSObject, NSWindowDelegate {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard !reps.isEmpty || text != nil else { Toast.show("Could not copy this item"); return }
-                    let count = self.formatter?.put(reps, text: text, source: item.source, target: target, as: version)
+                    let count = self.formatter?.put(reps, text: text, source: item.source, item: item.hash, target: target, as: version)
                         ?? Paster.write(reps, plainText: version == .plain, fallbackText: text, to: .general)
                     self.onOwnWrite(count)
                     then(count)
                 }
+            }
+        }
+    }
+
+    /// Saves a paste report for the item with its copy as copied (read on the store queue) and its last pastes.
+    private func report(_ item: Item, _ comment: String) {
+        model.overlay = nil
+        let id = item.id
+        model.storeQueue.async { [store = model.store, formatter] in
+            let reps = (try? store.representations(id)) ?? []
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+            guard let formatter else { return }
+            formatter.fileReport(comment, item: item, reps: reps, in: Pref.reportsURL(), mneme: version) { url in
+                MainActor.assumeIsolated { Toast.show(url == nil ? "Could not save the report" : "Report saved") }
             }
         }
     }

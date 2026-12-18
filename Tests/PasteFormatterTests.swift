@@ -143,14 +143,14 @@ let pasteFormatterTests: [TestCase] = [
         expect(!r.formatter.takeNow(.plain, targetBundle: "com.apple.mail", targetName: "Mail", pid: 0))
         expectEqual(r.pb.changeCount, count)
     },
-    test("should log each paste's apps, form and reason, and never its content") {
+    test("should log each paste's apps, form and reason, and what it pasted") {
         let r = Rig()
         r.copy(rich(), from: "com.microsoft.VSCode")
         r.press(into: "com.apple.mail")
         r.formatter.settle()
         let log = (try? String(contentsOf: r.log, encoding: .utf8)) ?? ""
         expect(log.contains("\"target\":\"com.apple.mail\"") && log.contains("\"version\":\"clean\"") && log.contains("\"reason\":\"rule\""), log)
-        expect(!log.contains("Plan") && !log.contains("one"), "no content in the log")
+        expect(log.contains("\"output\":{") && log.contains("<strong>one<\\/strong>"), log)
         try? FileManager.default.removeItem(at: r.log)
     },
     test("should put an item copied from the shelf as copied, ready for ⌘V elsewhere") {

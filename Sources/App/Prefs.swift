@@ -19,10 +19,18 @@ enum Pref {
     static let formatOnCommandV = "formatOnCommandV" // Bool, true: ⌘V in any app gets the form of a text copy that suits it
     static let formatFromMneme = "formatFromMneme"   // Bool, true: the same for pastes from the shelf
     static let pasteLearning = "pasteLearning"       // Data, JSON PasteLearning: the user's choices per place
+    static let reportsFolder = "reportsFolder"       // String, a folder path for paste reports; unset = reportsURL's default
     // The updater's keys are the kit's UpdatePref (same names as before).
     static let defaultSound = MadeSound.drop.rawValue
     static let defaultPasteSound = MadeSound.pluck.rawValue
     // Shortcuts live under Shortcuts.key.
+
+    /// Where paste reports are saved: the folder chosen in Settings, else Reports in Mneme's own folder.
+    static func reportsURL(_ d: UserDefaults = .standard) -> URL {
+        if let path = d.string(forKey: reportsFolder), !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Mneme/Reports", isDirectory: true)
+    }
 
     static func register(_ d: UserDefaults = .standard) {
         d.register(defaults: [historyDays: 30, linkPreviews: true, autoPaste: true, showMenuBar: true,

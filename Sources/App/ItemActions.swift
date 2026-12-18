@@ -221,5 +221,7 @@ struct CardMenu: View {
             Button("Remove from History") { model.removeFromCurrent(item) }
         }
         Button("Delete Everywhere") { model.deleteEverywhere(item) }
+        Divider()
+        Button("Report a Paste Problem…") { model.overlay = .report(item) }
     }
 }

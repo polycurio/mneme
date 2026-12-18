@@ -19,6 +19,7 @@ enum Overlay: Equatable {
     case rename(Item)
     case newPinboard(pinning: Item?)
     case confirmDelete(Item, pinboards: Int)
+    case report(Item)
 }
 
 /// What the controller does for the views (they cannot reach the pasteboard or other apps themselves).
@@ -28,6 +29,7 @@ enum ShelfCommand {
     case editImage(Item)
     case stopStack
     case openSettings
+    case report(Item, comment: String)
 }
 
 /// What the shelf shows. Lives as long as the app, but holds items and images only while the shelf is open.

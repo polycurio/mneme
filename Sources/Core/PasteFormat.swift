@@ -297,18 +297,25 @@ public struct PasteLogEntry: Codable, Equatable, Sendable {
     public var target: String?
     public var site: String?
     public var version: PasteVersion
-    /// "rule", "learned", "same-app", or "chosen" when the user picked it.
+    /// "rule", "learned", "same-app", "chosen" when the user picked it, "not-reformatted" (an image, files, a
+    /// spreadsheet), or "as-copied" (nothing in it to fix).
     public var reason: String
     /// "cmd-v", "shelf", "shortcut".
     public var via: String
     public var markdown: Bool
     /// True when the paste went to a code editor's built-in terminal; left out otherwise.
     public var terminal: Bool?
+    /// The copy's content hash (an item's `hash`), when Mneme saved it.
+    public var item: String?
+    /// What was on the clipboard for this paste, by type (`readableForms`); left out when it was the copy as copied.
+    public var output: [String: String]?
 
-    public init(time: Date, place: PastePlace, version: PasteVersion, reason: String, via: String, markdown: Bool) {
+    public init(time: Date, place: PastePlace, version: PasteVersion, reason: String, via: String, markdown: Bool,
+                item: String? = nil, output: [String: String]? = nil) {
         self.time = time; source = place.sourceBundle; target = place.targetBundle; site = place.site
         terminal = place.inTerminal ? true : nil
         self.version = version; self.reason = reason; self.via = via; self.markdown = markdown
+        self.item = item; self.output = output
     }
 }
 

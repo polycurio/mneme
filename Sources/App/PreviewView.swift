@@ -179,6 +179,15 @@ struct OverlaySheet: View {
                 Text("“\(item.title ?? (item.preview.count > 50 ? item.preview.prefix(50) + "…" : item.preview))” is on \(boards) pinboard\(boards == 1 ? "" : "s"). It will be removed from History and from \(boards == 1 ? "it" : "them").")
                     .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 buttons("Delete", destructive: true) { model.deleteEverywhere(item, confirmed: true) }
+            case .report(let item):
+                Text("Report a Paste Problem").font(.system(size: 14, weight: .semibold))
+                TextField("What went wrong? For example: pasted into the VS Code terminal and the indents stayed.", text: $text, axis: .vertical)
+                    .lineLimit(3...6).textFieldStyle(.roundedBorder).focused($focused)
+                    .onSubmit { model.perform(.report(item, comment: text)) }
+                    .onAppear { focused = true }
+                Text("Saved with this copy as copied, where its last 5 pastes went and what Mneme pasted there.").note()
+                    .fixedSize(horizontal: false, vertical: true)
+                buttons("Save Report") { model.perform(.report(item, comment: text)) }
             case .preview:
                 EmptyView()
             }

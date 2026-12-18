@@ -34,6 +34,25 @@ final class SettingsModel: ObservableObject {
         else { NSWorkspace.shared.open(url.deletingLastPathComponent()) }
     }
 
+    @Published var reportsFolder = Pref.reportsURL()
+
+    func chooseReportsFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.directoryURL = reportsFolder
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        UserDefaults.standard.set(url.path, forKey: Pref.reportsFolder)
+        reportsFolder = Pref.reportsURL()
+    }
+
+    func showReports() {
+        try? FileManager.default.createDirectory(at: reportsFolder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(reportsFolder)
+    }
+
     func previewSound(_ id: String) { Chimes.shared.play(id, level: soundLevel, steady: soundSteady) }
 
     let store: Store
@@ -305,7 +324,18 @@ struct PastingTab: View {
                     Button("Forget All") { settings.forget(nil) }
                 }
                 Button("Show Paste Log") { settings.showPasteLog() }
-                Text("Where each paste went and the form it got, never what was in it, kept on this Mac to improve these rules.")
+                Text("Where each paste went, the form it got and what Mneme pasted (up to 16 KB of text), for the last 500 pastes or 14 days, kept on this Mac to improve these rules.")
+                    .note().fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Paste reports") {
+                HStack {
+                    Text(settings.reportsFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                        .font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Change…") { settings.chooseReportsFolder() }
+                    Button("Show in Finder") { settings.showReports() }
+                }
+                Text("When a paste comes out wrong, right-click the copy in the shelf and choose Report a Paste Problem. The report keeps your words, the copy as copied and what Mneme pasted, as one file in this folder.")
                     .note().fixedSize(horizontal: false, vertical: true)
             }
         }

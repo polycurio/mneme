@@ -172,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if o.log { FileHandle.standardError.write("captured \(item.kind.rawValue) from \(item.source?.name ?? "?"): \(item.preview.prefix(60))\n".data(using: .utf8)!) }
         })
         watcher.onAccessChange = { [unowned self] allowed in model.captureAllowed = allowed }
-        watcher.onCopied = { [formatter] capture, count in formatter?.copied(capture.representations, source: capture.source, changeCount: count) }
+        watcher.onCopied = { [formatter] capture, count in formatter?.copied(capture.representations, source: capture.source, changeCount: count, item: capture.hash) }
         formatter.watchFrontApp()
         if !o.offscreen {
             updater.isBusy = { [unowned self] in shelf.isOpen || stack.isOn }
@@ -517,6 +517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         case "rename": self.model.overlay = .rename(item)
                         case "newboard": self.model.overlay = .newPinboard(pinning: item)
                         case "delete": self.model.overlay = .confirmDelete(item, pinboards: 2)
+                        case "report": self.model.overlay = .report(item)
                         default: break
                         }
                     }
